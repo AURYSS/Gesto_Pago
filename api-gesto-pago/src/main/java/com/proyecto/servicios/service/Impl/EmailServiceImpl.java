@@ -245,17 +245,22 @@ public class EmailServiceImpl implements EmailService {
             String legend) {
         String colorEstado = "APROBADA".equalsIgnoreCase(estado) ? "#10b981" : "#f59e0b";
         String saludo = StringUtils.hasText(nombreUsuario) ? "Hola, <strong>" + escaparHtml(nombreUsuario) + "</strong>" : "Estimado cliente";
-        String authDisplay = (StringUtils.hasText(numeroAutorizacion) && !"-1".equals(numeroAutorizacion.trim()))
-                ? numeroAutorizacion.trim()
-                : "N/A";
+        String filaAutorizacion = "";
+        if (StringUtils.hasText(numeroAutorizacion)
+                && !"-1".equals(numeroAutorizacion.trim())
+                && !"0".equals(numeroAutorizacion.trim())) {
+            filaAutorizacion = """
+                        <tr>
+                            <td class="label">Número de Autorización:</td>
+                            <td style="font-family: monospace;"><strong>%s</strong></td>
+                        </tr>
+                    """.formatted(escaparHtml(numeroAutorizacion.trim()));
+        }
         String bloqueLeyenda = "";
         if (StringUtils.hasText(legend)) {
             String leyendaHtml = escaparHtml(legend.trim()).replace("\r\n", "<br>").replace("\n", "<br>");
             bloqueLeyenda = """
                     <div style="background: #0f1523; border: 1px dashed #334155; border-radius: 10px; padding: 14px 16px; margin-top: 18px;">
-                        <div style="font-size: 11px; color: #94a3b8; text-transform: uppercase; font-weight: 700; letter-spacing: 0.5px; margin-bottom: 6px;">
-                            Leyenda del Ticket
-                        </div>
                         <div style="font-size: 12px; color: #e2e8f0; line-height: 1.5; font-family: monospace;">
                             %s
                         </div>
@@ -305,10 +310,7 @@ public class EmailServiceImpl implements EmailService {
                             <td class="label">Referencia / Teléfono:</td>
                             <td>%s</td>
                         </tr>
-                        <tr>
-                            <td class="label">Número de Autorización:</td>
-                            <td style="font-family: monospace;"><strong>%s</strong></td>
-                        </tr>
+                        %s
                         <tr>
                             <td class="label">Folio / UPC de Operación:</td>
                             <td style="font-family: monospace;">%s</td>
@@ -336,7 +338,7 @@ public class EmailServiceImpl implements EmailService {
                 escaparHtml(estado),
                 escaparHtml(servicio),
                 escaparHtml(referencia),
-                escaparHtml(authDisplay),
+                filaAutorizacion,
                 escaparHtml(folioUpc),
                 escaparHtml(fecha),
                 bloqueLeyenda

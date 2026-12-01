@@ -190,10 +190,11 @@ public class PagosServiceImpl implements PagosService {
             Firma firma = construirFirma(producto, body, request.getReferencia(), monto, transaccion.getUpc(), horaLocal);
             firmaService.encriptar(firma);
 
+            GestoPagoOperacionResponse respuestaSendTx = null;
             try {
                 String bearerToken = token();
-                GestoPagoOperacionResponse respuesta = operar(() -> gestoPagoTxClient.sendTx(bearerToken, body));
-                aplicarResultadoSendTx(transaccion, respuesta);
+                respuestaSendTx = operar(() -> gestoPagoTxClient.sendTx(bearerToken, body));
+                aplicarResultadoSendTx(transaccion, respuestaSendTx);
             } catch (Exception e) {
                 log.warn("sendTx no concluyo para transaccion id={}, quedara en proceso", transaccion.getId(), e);
                 transaccion.setCodigoError(CODIGO_TIMEOUT);
@@ -202,6 +203,7 @@ public class PagosServiceImpl implements PagosService {
                         "El proveedor no respondio; el resultado se confirmara despues");
             }
             String leyendaCorreo = resolverLeyendaTicket(producto, transaccion.getLegend());
+            String numAutorizacionCorreo = resolverNumeroAutorizacionCorreo(respuestaSendTx, transaccion, transaccion.getUpc());
             String servicioCorreo = producto.getProducto() != null && !producto.getProducto().isBlank()
                     ? producto.getServicio() + " - " + producto.getProducto()
                     : producto.getServicio();
@@ -211,7 +213,7 @@ public class PagosServiceImpl implements PagosService {
                     request.getReferencia(),
                     monto,
                     transaccion.getUpc(),
-                    transaccion.getNumeroAutorizacion(),
+                    numAutorizacionCorreo,
                     transaccion.getEstado(),
                     leyendaCorreo
             );
@@ -345,10 +347,7 @@ public class PagosServiceImpl implements PagosService {
                     transaccion == null ? null : transaccion.getLegend()
             );
             String leyendaCorreo = resolverLeyendaTicket(producto, leyendaTx);
-            String numAutorizacionCorreo = primeroNoVacio(
-                    respuesta == null ? null : respuesta.getNumAutorizacion(),
-                    transaccion == null ? null : transaccion.getNumeroAutorizacion()
-            );
+            String numAutorizacionCorreo = resolverNumeroAutorizacionCorreo(respuesta, transaccion, upcGenerado);
             String servicioCorreo = producto.getProducto() != null && !producto.getProducto().isBlank()
                     ? producto.getServicio() + " - " + producto.getProducto()
                     : producto.getServicio();
@@ -802,8 +801,11 @@ public class PagosServiceImpl implements PagosService {
             doc.getDocumentElement().normalize();
 
             GestoPagoOperacionResponse respuesta = new GestoPagoOperacionResponse();
-            respuesta.setIdTx(texto(doc, "ID_TX"));
-            respuesta.setNumAutorizacion(texto(doc, "NUM_AUTORIZACION"));
+            respuesta.setIdTx(primeroNoVacio(texto(doc, "ID_TX"), texto(doc, "idTx")));
+            respuesta.setNumAutorizacion(primeroNoVacio(
+                    texto(doc, "NUM_AUTORIZACION"),
+                    primeroNoVacio(texto(doc, "num_autorizacion"), texto(doc, "numAutorizacion"))
+            ));
             respuesta.setSaldo(texto(doc, "SALDO"));
             respuesta.setComision(texto(doc, "COMISION"));
             respuesta.setFecha(texto(doc, "FECHA"));
@@ -925,6 +927,27 @@ public class PagosServiceImpl implements PagosService {
             return a;
         }
         return b;
+    }
+
+    private String resolverNumeroAutorizacionCorreo(
+            GestoPagoOperacionResponse respuesta,
+            Transaccion transaccion,
+            String upc) {
+        String[] candidatos = new String[] {
+                respuesta != null ? respuesta.getNumAutorizacion() : null,
+                transaccion != null ? transaccion.getNumeroAutorizacion() : null,
+                respuesta != null ? respuesta.getIdTx() : null,
+                (respuesta != null && respuesta.getMensaje() != null) ? respuesta.getMensaje().getIdTx() : null,
+                transaccion != null ? transaccion.getIdTx() : null,
+                (transaccion != null && transaccion.getId() != null) ? String.valueOf(transaccion.getId()) : null,
+                upc
+        };
+        for (String c : candidatos) {
+            if (c != null && !c.isBlank() && !"-1".equals(c.trim()) && !"0".equals(c.trim())) {
+                return c.trim();
+            }
+        }
+        return null;
     }
 
     private String resolverLeyendaTicket(CatalogoProductoCache producto, String leyendaTransaccion) {
