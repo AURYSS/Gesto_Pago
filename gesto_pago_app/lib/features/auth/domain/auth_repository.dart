@@ -25,6 +25,10 @@ abstract interface class AuthRepository implements TokenRefresher {
   /// Registra un cliente Persona Física (onboarding completo de 3 pasos).
   Future<AuthSession> registerPersonaFisica(PersonaFisicaRegistro datos);
 
+  /// Verifica si un correo electrónico ya se encuentra registrado.
+  /// Devuelve `checked: true` solo si al menos un backend respondió 200 OK.
+  Future<({bool existe, bool checked})> checkEmailExists(String email);
+
   /// Recupera la sesión persistida, si existe.
   Future<AuthSession?> restoreSession();
 

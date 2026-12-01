@@ -9,10 +9,11 @@ import 'package:gesto_pago_app/features/auth/domain/auth_session.dart';
 import 'package:gesto_pago_app/features/auth/domain/persona_fisica_registro.dart';
 
 class _FakeAuthRepository implements AuthRepository {
-  _FakeAuthRepository({this.session, this.restoreError});
+  _FakeAuthRepository({this.session, this.restoreError, this.existingEmails = const {}});
 
   final AuthSession? session;
   final Object? restoreError;
+  final Set<String> existingEmails;
 
   bool clearCalled = false;
 
@@ -71,6 +72,11 @@ class _FakeAuthRepository implements AuthRepository {
       refreshToken: 'refresh-pf',
       roles: const ['CLIENTE'],
     );
+  }
+
+  @override
+  Future<({bool existe, bool checked})> checkEmailExists(String email) async {
+    return (existe: existingEmails.contains(email.trim().toLowerCase()), checked: true);
   }
 
   @override
@@ -218,5 +224,17 @@ void main() {
     expect(state.session?.email, 'maria@dominio.com');
     expect(state.session?.nombre, 'Maria Lopez Sanchez');
     expect(state.session?.accessToken, 'access-pf');
+  });
+
+  test('checkEmailExists -> detecta correos duplicados', () async {
+    final repo = _FakeAuthRepository(existingEmails: {'registrado@dominio.com'});
+    final container = ProviderContainer(
+      overrides: [authRepositoryProvider.overrideWithValue(repo)],
+    );
+    addTearDown(container.dispose);
+
+    final notifier = container.read(sessionControllerProvider.notifier);
+    expect((await notifier.checkEmailExists('REGISTRADO@dominio.com')).existe, isTrue);
+    expect((await notifier.checkEmailExists('nuevo@dominio.com')).existe, isFalse);
   });
 }

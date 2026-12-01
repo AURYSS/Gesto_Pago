@@ -2,13 +2,74 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:gesto_pago_app/core/network/token_refresher.dart';
+import 'package:gesto_pago_app/core/providers/app_providers.dart';
+import 'package:gesto_pago_app/core/widgets/password_field.dart';
+import 'package:gesto_pago_app/features/auth/domain/auth_repository.dart';
+import 'package:gesto_pago_app/features/auth/domain/auth_session.dart';
+import 'package:gesto_pago_app/features/auth/domain/persona_fisica_registro.dart';
 import 'package:gesto_pago_app/features/auth/presentation/login_screen.dart';
 import 'package:gesto_pago_app/features/auth/presentation/register_screen.dart';
-import 'package:gesto_pago_app/core/widgets/password_field.dart';
 import 'package:gesto_pago_app/l10n/app_localizations.dart';
 
-Widget _app(Widget home) {
+class _TestAuthRepository implements AuthRepository {
+  _TestAuthRepository({this.existingEmails = const {}});
+
+  final Set<String> existingEmails;
+
+  @override
+  Future<({bool existe, bool checked})> checkEmailExists(String email) async {
+    return (existe: existingEmails.contains(email.trim().toLowerCase()), checked: true);
+  }
+
+  @override
+  Future<void> clearSession() async {}
+
+  @override
+  Future<LoginResult> login({required String email, required String password}) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<void> logout() async {}
+
+  @override
+  Future<TokenRefreshResult?> refreshSession(String refreshToken) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<AuthSession> register({required String nombre, required String email, required String password}) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<AuthSession> registerPersonaFisica(PersonaFisicaRegistro datos) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<AuthSession?> restoreSession() async => null;
+
+  @override
+  Future<bool> validateSession() async => true;
+
+  @override
+  Future<AuthSession> verify2Fa({
+    required String tempToken,
+    required String codigo,
+    required String email,
+    bool forzarCierre = false,
+  }) {
+    throw UnimplementedError();
+  }
+}
+
+Widget _app(Widget home, {Set<String> existingEmails = const {}}) {
   return ProviderScope(
+    overrides: [
+      authRepositoryProvider.overrideWithValue(_TestAuthRepository(existingEmails: existingEmails)),
+    ],
     child: MaterialApp(
       locale: const Locale('es'),
       supportedLocales: const [Locale('es'), Locale('en')],
@@ -96,26 +157,39 @@ void main() {
 
     // Llenar Paso 2: Domicilio y Contacto
     await tester.enterText(find.widgetWithText(TextFormField, 'Correo electrónico (Usuario y 2FA) *'), 'carlos@dominio.com');
+    await tester.pumpAndSettle();
     await tester.enterText(find.widgetWithText(TextFormField, 'Teléfono móvil (10 dígitos) *'), '4181234567');
     await tester.enterText(find.widgetWithText(TextFormField, 'Calle *'), 'Av. Insurgentes');
     await tester.enterText(find.widgetWithText(TextFormField, 'Núm. exterior *'), '100');
-    await tester.enterText(find.widgetWithText(TextFormField, 'Colonia *'), 'Centro');
     await tester.enterText(find.widgetWithText(TextFormField, 'C.P. (5 dígitos) *'), '37800');
+    await tester.enterText(find.widgetWithText(TextFormField, 'Colonia *'), 'Centro');
     await tester.enterText(find.widgetWithText(TextFormField, 'Municipio *'), 'Dolores Hidalgo');
+    await tester.enterText(find.widgetWithText(TextFormField, 'Estado *'), 'Guanajuato');
 
     // Avanzar a Paso 3
+    await tester.pumpAndSettle();
     final botonSiguiente2 = find.widgetWithText(FilledButton, 'Siguiente');
     await tester.ensureVisible(botonSiguiente2);
+    await tester.pumpAndSettle();
     await tester.tap(botonSiguiente2);
     await tester.pumpAndSettle();
 
     expect(find.text('Paso 3: Información Laboral y Acceso'), findsOneWidget);
     expect(find.text('Requisitos de contraseña:'), findsOneWidget);
 
-    // Llenar Paso 3 con contraseñas distintas
-    await tester.enterText(find.widgetWithText(TextFormField, 'Ocupación *'), 'Desarrollador');
-    await tester.enterText(find.widgetWithText(TextFormField, 'Empresa / Empleador *'), 'Software Inc');
-    await tester.enterText(find.widgetWithText(TextFormField, 'Ingreso mensual (MXN) *'), '25000');
+    // Llenar Paso 3 con catálogo de ocupación (Ama de casa), rango de ingreso y contraseñas distintas
+    await tester.tap(find.byType(DropdownButtonFormField<String>).at(0));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Ama de casa').last);
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.widgetWithText(TextFormField, 'Empresa / Lugar de actividad *'), 'Hogar');
+
+    await tester.tap(find.byType(DropdownButtonFormField<double>).at(0));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('\$10,001 a \$20,000 MXN').last);
+    await tester.pumpAndSettle();
+
     await tester.enterText(find.byType(PasswordField).at(0), 'Password123!');
     await tester.enterText(find.byType(PasswordField).at(1), 'DifferentPassword456!');
 
@@ -126,5 +200,62 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Las contraseñas no coinciden.'), findsOneWidget);
+  });
+
+  testWidgets('registro bloquea paso 2 si el correo ya existe', (tester) async {
+    _usarPantallaTelefono(tester);
+    await tester.pumpWidget(_app(const RegisterScreen(), existingEmails: {'existente@dominio.com'}));
+
+    await tester.enterText(find.widgetWithText(TextFormField, 'Nombre *'), 'Carlos');
+    await tester.enterText(find.widgetWithText(TextFormField, 'Apellido paterno *'), 'Hernandez');
+    await tester.enterText(find.widgetWithText(TextFormField, 'Apellido materno *'), 'Gomez');
+    await tester.enterText(find.widgetWithText(TextFormField, 'Fecha de nacimiento (AAAA-MM-DD) *'), '1995-04-12');
+    await tester.enterText(find.widgetWithText(TextFormField, 'CURP (18 caracteres) *'), 'HEGC950412HDFRRN01');
+    await tester.enterText(find.widgetWithText(TextFormField, 'RFC (12 o 13 caracteres) *'), 'HEGC950412XX1');
+
+    final botonSiguiente1 = find.widgetWithText(FilledButton, 'Siguiente');
+    await tester.ensureVisible(botonSiguiente1);
+    await tester.tap(botonSiguiente1);
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.widgetWithText(TextFormField, 'Correo electrónico (Usuario y 2FA) *'), 'existente@dominio.com');
+    await tester.enterText(find.widgetWithText(TextFormField, 'Teléfono móvil (10 dígitos) *'), '4181234567');
+    await tester.enterText(find.widgetWithText(TextFormField, 'Calle *'), 'Av. Insurgentes');
+    await tester.enterText(find.widgetWithText(TextFormField, 'Núm. exterior *'), '100');
+    await tester.enterText(find.widgetWithText(TextFormField, 'C.P. (5 dígitos) *'), '37800');
+    await tester.enterText(find.widgetWithText(TextFormField, 'Colonia *'), 'Centro');
+    await tester.enterText(find.widgetWithText(TextFormField, 'Municipio *'), 'Dolores Hidalgo');
+    await tester.enterText(find.widgetWithText(TextFormField, 'Estado *'), 'Guanajuato');
+
+    final botonSiguiente2 = find.widgetWithText(FilledButton, 'Siguiente');
+    await tester.ensureVisible(botonSiguiente2);
+    await tester.tap(botonSiguiente2);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Ya existe una cuenta registrada con este correo electrónico.'), findsOneWidget);
+    expect(find.text('Paso 2: Domicilio y Contacto'), findsOneWidget);
+  });
+
+  testWidgets('registro valida correo duplicado en tiempo real al escribir', (tester) async {
+    _usarPantallaTelefono(tester);
+    await tester.pumpWidget(_app(const RegisterScreen(), existingEmails: {'existente@dominio.com'}));
+
+    await tester.enterText(find.widgetWithText(TextFormField, 'Nombre *'), 'Carlos');
+    await tester.enterText(find.widgetWithText(TextFormField, 'Apellido paterno *'), 'Hernandez');
+    await tester.enterText(find.widgetWithText(TextFormField, 'Apellido materno *'), 'Gomez');
+    await tester.enterText(find.widgetWithText(TextFormField, 'Fecha de nacimiento (AAAA-MM-DD) *'), '1995-04-12');
+    await tester.enterText(find.widgetWithText(TextFormField, 'CURP (18 caracteres) *'), 'HEGC950412HDFRRN01');
+    await tester.enterText(find.widgetWithText(TextFormField, 'RFC (12 o 13 caracteres) *'), 'HEGC950412XX1');
+
+    final botonSiguiente1 = find.widgetWithText(FilledButton, 'Siguiente');
+    await tester.ensureVisible(botonSiguiente1);
+    await tester.tap(botonSiguiente1);
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.widgetWithText(TextFormField, 'Correo electrónico (Usuario y 2FA) *'), 'existente@dominio.com');
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Ya existe una cuenta registrada con este correo electrónico.'), findsOneWidget);
   });
 }

@@ -182,6 +182,7 @@ class _AuthInterceptor extends QueuedInterceptor {
   bool _isPublicAuthEndpoint(String path) {
     return path == '/auth/login' ||
         path == '/auth/register' ||
+        path == '/auth/existe-correo' ||
         path == '/auth/refresh' ||
         path == '/auth/2fa/verify' ||
         path == '/auth/verify-2fa' ||

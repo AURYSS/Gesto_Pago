@@ -152,6 +152,10 @@ class SessionController extends Notifier<SessionState> {
     return state;
   }
 
+  Future<({bool existe, bool checked})> checkEmailExists(String email) {
+    return _repository.checkEmailExists(email);
+  }
+
   Future<void> logout() async {
     _stopHeartbeat();
     try {
