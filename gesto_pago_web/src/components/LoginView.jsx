@@ -1,5 +1,7 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useAuth } from '../context/AuthContext';
+import { api } from '../services/api';
+import { lookupPostalCode } from '../utils/postalCodeHelper';
 import {
   CreditCard,
   Mail,
@@ -24,7 +26,37 @@ import {
   Sparkles,
   Zap,
   Wifi,
+  Loader2,
 } from 'lucide-react';
+
+const OCUPACIONES_CATALOGO = [
+  'Ama de casa',
+  'Estudiante',
+  'Empleado(a) sector privado',
+  'Servidor(a) público(a)',
+  'Comerciante / Negocio propio',
+  'Profesionista independiente / Freelancer',
+  'Ingeniero(a) / Desarrollador(a)',
+  'Médico(a) / Personal de salud',
+  'Docente / Profesor(a)',
+  'Abogado(a)',
+  'Contador(a) / Administrador(a)',
+  'Técnico(a) / Oficio especializado',
+  'Trabajador(a) agrícola / Ganadero(a)',
+  'Operador(a) / Transportista',
+  'Jubilado(a) / Pensionado(a)',
+  'Otro',
+];
+
+const RANGOS_INGRESO_MENSUAL = [
+  { value: '2500', label: 'Menos de $5,000 MXN' },
+  { value: '7500', label: '$5,000 a $10,000 MXN' },
+  { value: '15000', label: '$10,001 a $20,000 MXN' },
+  { value: '27500', label: '$20,001 a $35,000 MXN' },
+  { value: '42500', label: '$35,001 a $50,000 MXN' },
+  { value: '75000', label: '$50,001 a $100,000 MXN' },
+  { value: '120000', label: 'Más de $100,000 MXN' },
+];
 
 function AuthHeroShowcase({ tab }) {
   const brandPartners = [
@@ -401,7 +433,7 @@ export default function LoginView() {
     numeroInterior: '',
     colonia: '',
     municipio: '',
-    estado: 'Guanajuato',
+    estado: '',
     codigoPostal: '',
     pais: 'México',
 
@@ -423,13 +455,65 @@ export default function LoginView() {
   const [error, setError] = useState(null);
   const [successMsg, setSuccessMsg] = useState(null);
 
+  // Verificación de correo duplicado y autocompletado por Código Postal
+  const [emailCheck, setEmailCheck] = useState({
+    status: 'idle', // 'idle' | 'checking' | 'exists' | 'available'
+    message: '',
+    checkedEmail: '',
+  });
+  const [cpStatus, setCpStatus] = useState('idle'); // 'idle' | 'loading' | 'found' | 'not_found'
+  const [coloniasSugeridas, setColoniasSugeridas] = useState([]);
+
   const markTouched = (field) => {
     setTouched((prev) => ({ ...prev, [field]: true }));
   };
 
   const handleChange = (field, value) => {
     setFormData((prev) => ({ ...prev, [field]: value }));
+    if (field === 'correo') {
+      const normalized = (value || '').trim().toLowerCase();
+      if (normalized !== emailCheck.checkedEmail) {
+        setEmailCheck({ status: 'idle', message: '', checkedEmail: '' });
+      }
+    }
+    if (field === 'codigoPostal') {
+      const cp = String(value || '').trim();
+      if (!/^\d{5}$/.test(cp)) {
+        setCpStatus('idle');
+        setColoniasSugeridas([]);
+      } else {
+        setCpStatus('loading');
+      }
+    }
   };
+
+  useEffect(() => {
+    if (tab !== 'register') return;
+    const cp = formData.codigoPostal.trim();
+    if (!/^\d{5}$/.test(cp)) return;
+
+    let cancelled = false;
+
+    lookupPostalCode(cp).then((res) => {
+      if (cancelled) return;
+      if (res.estado || res.municipio) {
+        setFormData((prev) => ({
+          ...prev,
+          estado: res.estado || prev.estado,
+          municipio: res.municipio || prev.municipio,
+        }));
+        setColoniasSugeridas(res.colonias || []);
+        setCpStatus(res.found ? 'found' : 'not_found');
+      } else {
+        setColoniasSugeridas([]);
+        setCpStatus('not_found');
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [formData.codigoPostal, tab]);
 
   // --- VALIDACIONES DETALLADAS POR REGLA DE NEGOCIO ---
   const validateField = (field, val) => {
@@ -607,6 +691,8 @@ export default function LoginView() {
 
   const isStep2Valid =
     !errors.correo &&
+    emailCheck.status !== 'exists' &&
+    emailCheck.status !== 'checking' &&
     !errors.telefonoMovil &&
     !errors.telefonoAlternativo &&
     !errors.calle &&
@@ -641,15 +727,47 @@ export default function LoginView() {
 
   const strengthInfo = getStrengthInfo();
 
+  const verifyEmailAvailability = async (emailVal) => {
+    const normalized = (emailVal || '').trim().toLowerCase();
+    if (!normalized || validateField('correo', normalized)) {
+      return true;
+    }
+    if (emailCheck.checkedEmail === normalized && emailCheck.status !== 'idle') {
+      return emailCheck.status !== 'exists';
+    }
+
+    setEmailCheck({ status: 'checking', message: '', checkedEmail: normalized });
+    try {
+      const res = await api.checkEmailExists(normalized);
+      if (res?.existe) {
+        setEmailCheck({
+          status: 'exists',
+          message: 'Ya existe una cuenta registrada con este correo electrónico.',
+          checkedEmail: normalized,
+        });
+        markTouched('correo');
+        return false;
+      }
+      setEmailCheck({ status: 'available', message: '', checkedEmail: normalized });
+      return true;
+    } catch (_) {
+      setEmailCheck({ status: 'idle', message: '', checkedEmail: '' });
+      return true;
+    }
+  };
+
   const handleTabChange = (newTab) => {
     setTab(newTab);
     setError(null);
     setSuccessMsg(null);
     setStep(1);
+    setEmailCheck({ status: 'idle', message: '', checkedEmail: '' });
+    setCpStatus('idle');
+    setColoniasSugeridas([]);
     if (clearRevocationMessage) clearRevocationMessage();
   };
 
-  const handleNextStep = (e) => {
+  const handleNextStep = async (e) => {
     e.preventDefault();
     setError(null);
 
@@ -662,7 +780,25 @@ export default function LoginView() {
       setStep(2);
     } else if (step === 2) {
       ['correo', 'telefonoMovil', 'calle', 'numeroExterior', 'colonia', 'municipio', 'estado', 'codigoPostal', 'pais'].forEach(markTouched);
-      if (!isStep2Valid) {
+
+      const emailAvailable = await verifyEmailAvailability(formData.correo);
+      if (!emailAvailable) {
+        setError('El correo electrónico ya está registrado. Por favor ingresa otro correo.');
+        return;
+      }
+
+      if (
+        errors.correo ||
+        errors.telefonoMovil ||
+        errors.telefonoAlternativo ||
+        errors.calle ||
+        errors.numeroExterior ||
+        errors.colonia ||
+        errors.municipio ||
+        errors.estado ||
+        errors.codigoPostal ||
+        errors.pais
+      ) {
         setError('Por favor completa y corrige los campos de Contacto y Domicilio');
         return;
       }
@@ -710,7 +846,17 @@ export default function LoginView() {
       await registerPersonaFisica(formData);
       // El usuario queda autenticado automáticamente y su cuenta bancaria queda creada y activa
     } catch (err) {
-      setError(err.message || 'Error al registrar el cliente');
+      const msg = err.message || 'Error al registrar el cliente';
+      if (/correo|email/i.test(msg) && /registrad|existe/i.test(msg)) {
+        const normalized = formData.correo.trim().toLowerCase();
+        setEmailCheck({
+          status: 'exists',
+          message: 'Ya existe una cuenta registrada con este correo electrónico.',
+          checkedEmail: normalized,
+        });
+        markTouched('correo');
+      }
+      setError(msg);
     }
   };
 
@@ -1332,11 +1478,16 @@ export default function LoginView() {
                   <div style={{ position: 'relative' }}>
                     <input
                       type="email"
-                      className={`input-field ${touched.correo && errors.correo ? 'has-error' : ''}`}
+                      className={`input-field ${
+                        (touched.correo && errors.correo) || emailCheck.status === 'exists' ? 'has-error' : ''
+                      }`}
                       placeholder="ejemplo@correo.com"
                       value={formData.correo}
                       onChange={(e) => handleChange('correo', e.target.value)}
-                      onBlur={() => markTouched('correo')}
+                      onBlur={() => {
+                        markTouched('correo');
+                        verifyEmailAvailability(formData.correo);
+                      }}
                       maxLength={100}
                       style={{ paddingLeft: '2.5rem' }}
                     />
@@ -1349,6 +1500,20 @@ export default function LoginView() {
                   {touched.correo && errors.correo ? (
                     <div className="field-error-msg">
                       <XCircle size={13} /> <span>{errors.correo}</span>
+                    </div>
+                  ) : emailCheck.status === 'exists' ? (
+                    <div className="field-error-msg">
+                      <XCircle size={13} /> <span>{emailCheck.message}</span>
+                    </div>
+                  ) : emailCheck.status === 'checking' ? (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', marginTop: '0.3rem', fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+                      <Loader2 size={13} />
+                      <span>Verificando disponibilidad del correo...</span>
+                    </div>
+                  ) : emailCheck.status === 'available' ? (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', marginTop: '0.3rem', fontSize: '0.75rem', color: '#34d399' }}>
+                      <CheckCircle2 size={13} />
+                      <span>Correo disponible para registro.</span>
                     </div>
                   ) : (
                     <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', marginTop: '0.3rem', fontSize: '0.75rem', color: 'var(--text-dim)' }}>
@@ -1455,27 +1620,8 @@ export default function LoginView() {
                   </div>
                 </div>
 
-                {/* Domicilio: Colonia y Código Postal */}
+                {/* Domicilio: Código Postal y Colonia */}
                 <div className="form-grid-2">
-                  <div className="form-group" style={{ marginBottom: 0 }}>
-                    <label className="form-label">
-                      Colonia <span style={{ color: '#ef4444' }}>*</span>
-                    </label>
-                    <input
-                      type="text"
-                      className={`input-field ${touched.colonia && errors.colonia ? 'has-error' : ''}`}
-                      placeholder="Centro"
-                      value={formData.colonia}
-                      onChange={(e) => handleChange('colonia', e.target.value)}
-                      onBlur={() => markTouched('colonia')}
-                    />
-                    {touched.colonia && errors.colonia && (
-                      <div className="field-error-msg">
-                        <XCircle size={13} /> <span>{errors.colonia}</span>
-                      </div>
-                    )}
-                  </div>
-
                   <div className="form-group" style={{ marginBottom: 0 }}>
                     <label className="form-label">
                       Código Postal (5 dígitos) <span style={{ color: '#ef4444' }}>*</span>
@@ -1489,9 +1635,48 @@ export default function LoginView() {
                       onBlur={() => markTouched('codigoPostal')}
                       maxLength={5}
                     />
-                    {touched.codigoPostal && errors.codigoPostal && (
+                    {touched.codigoPostal && errors.codigoPostal ? (
                       <div className="field-error-msg">
                         <XCircle size={13} /> <span>{errors.codigoPostal}</span>
+                      </div>
+                    ) : cpStatus === 'loading' ? (
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', marginTop: '0.3rem', fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+                        <Loader2 size={12} /> <span>Buscando estado y municipio...</span>
+                      </div>
+                    ) : cpStatus === 'found' ? (
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', marginTop: '0.3rem', fontSize: '0.75rem', color: '#34d399' }}>
+                        <CheckCircle2 size={12} /> <span>Estado y municipio completados automáticamente</span>
+                      </div>
+                    ) : cpStatus === 'not_found' ? (
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', marginTop: '0.3rem', fontSize: '0.75rem', color: 'var(--text-dim)' }}>
+                        <Info size={12} /> <span>Completa o verifica tu municipio y estado manualmente.</span>
+                      </div>
+                    ) : null}
+                  </div>
+
+                  <div className="form-group" style={{ marginBottom: 0 }}>
+                    <label className="form-label">
+                      Colonia <span style={{ color: '#ef4444' }}>*</span>
+                    </label>
+                    <input
+                      type="text"
+                      list="colonias-cp-list"
+                      className={`input-field ${touched.colonia && errors.colonia ? 'has-error' : ''}`}
+                      placeholder="Centro"
+                      value={formData.colonia}
+                      onChange={(e) => handleChange('colonia', e.target.value)}
+                      onBlur={() => markTouched('colonia')}
+                    />
+                    {coloniasSugeridas.length > 0 && (
+                      <datalist id="colonias-cp-list">
+                        {coloniasSugeridas.map((col) => (
+                          <option key={col} value={col} />
+                        ))}
+                      </datalist>
+                    )}
+                    {touched.colonia && errors.colonia && (
+                      <div className="field-error-msg">
+                        <XCircle size={13} /> <span>{errors.colonia}</span>
                       </div>
                     )}
                   </div>
@@ -1530,6 +1715,11 @@ export default function LoginView() {
                       onChange={(e) => handleChange('estado', e.target.value)}
                       onBlur={() => markTouched('estado')}
                     />
+                    {touched.estado && errors.estado && (
+                      <div className="field-error-msg">
+                        <XCircle size={13} /> <span>{errors.estado}</span>
+                      </div>
+                    )}
                   </div>
                 </div>
               </div>
@@ -1545,19 +1735,24 @@ export default function LoginView() {
                       Ocupación <span style={{ color: '#ef4444' }}>*</span>
                     </label>
                     <div style={{ position: 'relative' }}>
-                      <input
-                        type="text"
+                      <select
                         className={`input-field ${touched.ocupacion && errors.ocupacion ? 'has-error' : ''}`}
-                        placeholder="Ingeniero en Software"
                         value={formData.ocupacion}
                         onChange={(e) => handleChange('ocupacion', e.target.value)}
                         onBlur={() => markTouched('ocupacion')}
                         style={{ paddingLeft: '2.5rem' }}
-                      />
+                      >
+                        <option value="">-- Selecciona tu ocupación --</option>
+                        {OCUPACIONES_CATALOGO.map((ocup) => (
+                          <option key={ocup} value={ocup}>
+                            {ocup}
+                          </option>
+                        ))}
+                      </select>
                       <Briefcase
                         size={18}
                         color="var(--text-dim)"
-                        style={{ position: 'absolute', left: '0.85rem', top: '50%', transform: 'translateY(-50%)' }}
+                        style={{ position: 'absolute', left: '0.85rem', top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none' }}
                       />
                     </div>
                     {touched.ocupacion && errors.ocupacion && (
@@ -1569,13 +1764,17 @@ export default function LoginView() {
 
                   <div className="form-group" style={{ marginBottom: 0 }}>
                     <label className="form-label">
-                      Empresa <span style={{ color: '#ef4444' }}>*</span>
+                      Empresa / Lugar de actividad <span style={{ color: '#ef4444' }}>*</span>
                     </label>
                     <div style={{ position: 'relative' }}>
                       <input
                         type="text"
                         className={`input-field ${touched.empresa && errors.empresa ? 'has-error' : ''}`}
-                        placeholder="Tech Solutions S.A."
+                        placeholder={
+                          ['Ama de casa', 'Estudiante', 'Jubilado(a) / Pensionado(a)'].includes(formData.ocupacion)
+                            ? 'Hogar / No aplica'
+                            : 'Tech Solutions S.A.'
+                        }
                         value={formData.empresa}
                         onChange={(e) => handleChange('empresa', e.target.value)}
                         onBlur={() => markTouched('empresa')}
@@ -1598,24 +1797,27 @@ export default function LoginView() {
                 {/* Ingreso Mensual */}
                 <div className="form-group" style={{ marginBottom: 0 }}>
                   <label className="form-label">
-                    Ingreso mensual ($ MXN - Mayor a cero) <span style={{ color: '#ef4444' }}>*</span>
+                    Ingreso mensual aproximado ($ MXN) <span style={{ color: '#ef4444' }}>*</span>
                   </label>
                   <div style={{ position: 'relative' }}>
-                    <input
-                      type="number"
-                      step="any"
-                      min="1"
+                    <select
                       className={`input-field ${touched.ingresoMensual && errors.ingresoMensual ? 'has-error' : ''}`}
-                      placeholder="18000.00"
                       value={formData.ingresoMensual}
                       onChange={(e) => handleChange('ingresoMensual', e.target.value)}
                       onBlur={() => markTouched('ingresoMensual')}
                       style={{ paddingLeft: '2.5rem' }}
-                    />
+                    >
+                      <option value="">-- Selecciona un rango de ingreso mensual --</option>
+                      {RANGOS_INGRESO_MENSUAL.map((rango) => (
+                        <option key={rango.value} value={rango.value}>
+                          {rango.label}
+                        </option>
+                      ))}
+                    </select>
                     <DollarSign
                       size={18}
                       color="var(--text-dim)"
-                      style={{ position: 'absolute', left: '0.85rem', top: '50%', transform: 'translateY(-50%)' }}
+                      style={{ position: 'absolute', left: '0.85rem', top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none' }}
                     />
                   </div>
                   {touched.ingresoMensual && errors.ingresoMensual && (
@@ -1787,10 +1989,17 @@ export default function LoginView() {
                 <button
                   type="submit"
                   className="btn btn-primary"
+                  disabled={step === 2 && emailCheck.status === 'checking'}
                   style={{ flex: 1, padding: '0.85rem' }}
                 >
-                  <span>Siguiente paso</span>
-                  <ArrowRight size={16} />
+                  {step === 2 && emailCheck.status === 'checking' ? (
+                    'Verificando correo...'
+                  ) : (
+                    <>
+                      <span>Siguiente paso</span>
+                      <ArrowRight size={16} />
+                    </>
+                  )}
                 </button>
               ) : (
                 <button
