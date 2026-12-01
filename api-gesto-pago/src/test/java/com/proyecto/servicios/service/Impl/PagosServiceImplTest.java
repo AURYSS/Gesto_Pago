@@ -1,6 +1,7 @@
 package com.proyecto.servicios.service.Impl;
 
 import com.proyecto.servicios.client.GestoPagoTxClient;
+import com.proyecto.servicios.entity.auth.Usuario;
 import com.proyecto.servicios.entity.gestopago.GestoPagoToken;
 import com.proyecto.servicios.entity.pago.EstadoTransaccion;
 import com.proyecto.servicios.entity.pago.EventoTransaccion;
@@ -15,12 +16,15 @@ import com.proyecto.servicios.model.pago.PagoRequestDto;
 import com.proyecto.servicios.model.pago.TransaccionDto;
 import com.proyecto.servicios.model.pago.VerificarReferenciaRequest;
 import com.proyecto.servicios.model.pago.VerificarReferenciaResponse;
+import com.proyecto.servicios.repositorys.auth.UsuarioRepository;
 import com.proyecto.servicios.repositorys.pago.EventoTransaccionRepository;
 import com.proyecto.servicios.repositorys.pago.TransaccionRepository;
 import com.proyecto.servicios.service.BloqueoIdempotencia;
 import com.proyecto.servicios.service.CatalogoConsulta;
+import com.proyecto.servicios.service.EmailService;
 import com.proyecto.servicios.service.GestoPagoTokenService;
 import com.proyecto.servicios.service.HistorialPagosCache;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -838,6 +842,96 @@ class PagosServiceImplTest {
         assertEquals("FALLIDA", res.getEstado());
         assertEquals("03", res.getCodigoMensaje());
         assertTrue(res.getMensaje().contains("carrier no responde"));
+    }
+
+    @Test
+    void crearCompraFallidaEnviaNumeroAutorizacionMenosUnoAlCorreo(@Mock EmailService emailService,
+                                                                 @Mock UsuarioRepository usuarioRepository) {
+        ReflectionTestUtils.setField(service, "emailService", emailService);
+        ReflectionTestUtils.setField(service, "usuarioRepository", usuarioRepository);
+        Usuario usuario = new Usuario();
+        usuario.setId(1L);
+        usuario.setEmail("cliente@test.com");
+        usuario.setNombre("Cliente Prueba");
+        when(usuarioRepository.findById(1L)).thenReturn(Optional.of(usuario));
+        when(catalogoConsulta.buscarActivo(76, 205)).thenReturn(Optional.of(recarga()));
+        when(transaccionRepository.findByUsuarioIdAndIdempotencyKey(1L, "clave-idem-123"))
+                .thenReturn(Optional.empty());
+        when(transaccionRepository.save(any(Transaccion.class))).thenAnswer(inv -> {
+            Transaccion t = inv.getArgument(0);
+            if (t.getId() == null) {
+                t.setId(99L);
+                t.setCreatedAt(Instant.now());
+                t.setUpdatedAt(Instant.now());
+            }
+            return t;
+        });
+        when(gestoPagoTxClient.sendTx(anyString(), any())).thenReturn(XML_SENDTX_CARRIER_DOWN);
+
+        TransaccionDto dto = service.crearTransaccion(1L, pago(recarga(), "5577777777", null));
+
+        assertEquals("FALLIDA", dto.getEstado());
+        verify(emailService).enviarNotificacionMovimiento(
+                eq("cliente@test.com"),
+                eq("Cliente Prueba"),
+                eq("Telcel - Recarga 100"),
+                eq("5577777777"),
+                eq("$100.00 MXN"),
+                eq("clave-idem-123"),
+                eq("-1"),
+                eq("FALLIDA"),
+                anyString(),
+                any()
+        );
+    }
+
+    @Test
+    void pagarServicioFallidoEnviaNumeroAutorizacionMenosUnoAlCorreo(@Mock EmailService emailService,
+                                                                   @Mock UsuarioRepository usuarioRepository) {
+        ReflectionTestUtils.setField(service, "emailService", emailService);
+        ReflectionTestUtils.setField(service, "usuarioRepository", usuarioRepository);
+        Usuario usuario = new Usuario();
+        usuario.setId(1L);
+        usuario.setEmail("cliente@test.com");
+        usuario.setNombre("Cliente Prueba");
+        when(usuarioRepository.findById(1L)).thenReturn(Optional.of(usuario));
+        when(catalogoConsulta.buscarActivo(76, 205)).thenReturn(Optional.of(recarga()));
+        when(transaccionRepository.findByUsuarioIdAndIdempotencyKey(eq(1L), anyString()))
+                .thenReturn(Optional.empty());
+        when(transaccionRepository.save(any(Transaccion.class))).thenAnswer(inv -> {
+            Transaccion t = inv.getArgument(0);
+            if (t.getId() == null) {
+                t.setId(100L);
+                t.setCreatedAt(Instant.now());
+                t.setUpdatedAt(Instant.now());
+            }
+            return t;
+        });
+        when(gestoPagoTxClient.sendTx(eq("Bearer token-de-prueba"), any()))
+                .thenReturn(XML_CONFIRM_NO_APLICADA);
+
+        PagarServicioRequestDto req = PagarServicioRequestDto.builder()
+                .idServicio(76)
+                .idProducto(205)
+                .telefono("5577777777")
+                .montoPago(new BigDecimal("100.00"))
+                .build();
+
+        PagarServicioResponseDto res = service.pagarServicio(1L, req);
+
+        assertEquals("FALLIDA", res.getEstado());
+        verify(emailService).enviarNotificacionMovimiento(
+                eq("cliente@test.com"),
+                eq("Cliente Prueba"),
+                eq("Telcel - Recarga 100"),
+                eq("5577777777"),
+                eq("$100.00 MXN"),
+                anyString(),
+                eq("-1"),
+                eq("FALLIDA"),
+                anyString(),
+                any()
+        );
     }
 
     private Transaccion transaccion(Integer idServicio, Integer idProducto,

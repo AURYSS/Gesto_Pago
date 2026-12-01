@@ -203,7 +203,8 @@ public class PagosServiceImpl implements PagosService {
                         "El proveedor no respondio; el resultado se confirmara despues");
             }
             String leyendaCorreo = resolverLeyendaTicket(producto, transaccion.getLegend());
-            String numAutorizacionCorreo = resolverNumeroAutorizacionCorreo(respuestaSendTx, transaccion, transaccion.getUpc());
+            String numAutorizacionCorreo = resolverNumeroAutorizacionCorreo(
+                    respuestaSendTx, transaccion, transaccion.getUpc(), transaccion.getEstado());
             String servicioCorreo = producto.getProducto() != null && !producto.getProducto().isBlank()
                     ? producto.getServicio() + " - " + producto.getProducto()
                     : producto.getServicio();
@@ -347,7 +348,8 @@ public class PagosServiceImpl implements PagosService {
                     transaccion == null ? null : transaccion.getLegend()
             );
             String leyendaCorreo = resolverLeyendaTicket(producto, leyendaTx);
-            String numAutorizacionCorreo = resolverNumeroAutorizacionCorreo(respuesta, transaccion, upcGenerado);
+            String numAutorizacionCorreo = resolverNumeroAutorizacionCorreo(
+                    respuesta, transaccion, upcGenerado, estadoFinal);
             String servicioCorreo = producto.getProducto() != null && !producto.getProducto().isBlank()
                     ? producto.getServicio() + " - " + producto.getProducto()
                     : producto.getServicio();
@@ -932,7 +934,11 @@ public class PagosServiceImpl implements PagosService {
     private String resolverNumeroAutorizacionCorreo(
             GestoPagoOperacionResponse respuesta,
             Transaccion transaccion,
-            String upc) {
+            String upc,
+            EstadoTransaccion estado) {
+        if (estado == EstadoTransaccion.FALLIDA || estado == EstadoTransaccion.RECHAZADA) {
+            return NO_AUTORIZACION;
+        }
         String[] candidatos = new String[] {
                 respuesta != null ? respuesta.getNumAutorizacion() : null,
                 transaccion != null ? transaccion.getNumeroAutorizacion() : null,
