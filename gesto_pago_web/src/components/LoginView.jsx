@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { api } from '../services/api';
 import { lookupPostalCode } from '../utils/postalCodeHelper';
@@ -461,6 +461,7 @@ export default function LoginView() {
     message: '',
     checkedEmail: '',
   });
+  const lastVerifiedEmailRef = useRef({ email: '', status: 'idle' });
   const [cpStatus, setCpStatus] = useState('idle'); // 'idle' | 'loading' | 'found' | 'not_found'
   const [coloniasSugeridas, setColoniasSugeridas] = useState([]);
 
@@ -472,7 +473,8 @@ export default function LoginView() {
     setFormData((prev) => ({ ...prev, [field]: value }));
     if (field === 'correo') {
       const normalized = (value || '').trim().toLowerCase();
-      if (normalized !== emailCheck.checkedEmail) {
+      if (normalized !== lastVerifiedEmailRef.current.email) {
+        lastVerifiedEmailRef.current = { email: '', status: 'idle' };
         setEmailCheck({ status: 'idle', message: '', checkedEmail: '' });
       }
     }
@@ -522,28 +524,38 @@ export default function LoginView() {
     if (!normalized || !/^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/.test(normalized)) {
       return;
     }
-    if (emailCheck.checkedEmail === normalized && emailCheck.status !== 'idle') {
+    if (
+      lastVerifiedEmailRef.current.email === normalized &&
+      (lastVerifiedEmailRef.current.status === 'exists' || lastVerifiedEmailRef.current.status === 'available')
+    ) {
       return;
     }
 
     let cancelled = false;
     const timer = setTimeout(async () => {
+      lastVerifiedEmailRef.current = { email: normalized, status: 'checking' };
       setEmailCheck({ status: 'checking', message: '', checkedEmail: normalized });
       try {
         const res = await api.checkEmailExists(normalized);
         if (cancelled) return;
         if (res?.existe) {
+          lastVerifiedEmailRef.current = { email: normalized, status: 'exists' };
           setEmailCheck({
             status: 'exists',
             message: 'Ya existe una cuenta registrada con este correo electrónico.',
             checkedEmail: normalized,
           });
           setTouched((prev) => ({ ...prev, correo: true }));
-        } else {
+        } else if (res?.checked) {
+          lastVerifiedEmailRef.current = { email: normalized, status: 'available' };
           setEmailCheck({ status: 'available', message: '', checkedEmail: normalized });
+        } else {
+          lastVerifiedEmailRef.current = { email: '', status: 'idle' };
+          setEmailCheck({ status: 'idle', message: '', checkedEmail: '' });
         }
       } catch (_) {
         if (!cancelled) {
+          lastVerifiedEmailRef.current = { email: '', status: 'idle' };
           setEmailCheck({ status: 'idle', message: '', checkedEmail: '' });
         }
       }
@@ -553,7 +565,7 @@ export default function LoginView() {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [formData.correo, tab, step, emailCheck.checkedEmail, emailCheck.status]);
+  }, [formData.correo, tab, step]);
 
   // --- VALIDACIONES DETALLADAS POR REGLA DE NEGOCIO ---
   const validateField = (field, val) => {
@@ -772,14 +784,19 @@ export default function LoginView() {
     if (!normalized || validateField('correo', normalized)) {
       return true;
     }
-    if (emailCheck.checkedEmail === normalized && emailCheck.status !== 'idle') {
-      return emailCheck.status !== 'exists';
+    if (
+      lastVerifiedEmailRef.current.email === normalized &&
+      (lastVerifiedEmailRef.current.status === 'exists' || lastVerifiedEmailRef.current.status === 'available')
+    ) {
+      return lastVerifiedEmailRef.current.status !== 'exists';
     }
 
+    lastVerifiedEmailRef.current = { email: normalized, status: 'checking' };
     setEmailCheck({ status: 'checking', message: '', checkedEmail: normalized });
     try {
       const res = await api.checkEmailExists(normalized);
       if (res?.existe) {
+        lastVerifiedEmailRef.current = { email: normalized, status: 'exists' };
         setEmailCheck({
           status: 'exists',
           message: 'Ya existe una cuenta registrada con este correo electrónico.',
@@ -788,9 +805,16 @@ export default function LoginView() {
         markTouched('correo');
         return false;
       }
-      setEmailCheck({ status: 'available', message: '', checkedEmail: normalized });
+      if (res?.checked) {
+        lastVerifiedEmailRef.current = { email: normalized, status: 'available' };
+        setEmailCheck({ status: 'available', message: '', checkedEmail: normalized });
+      } else {
+        lastVerifiedEmailRef.current = { email: '', status: 'idle' };
+        setEmailCheck({ status: 'idle', message: '', checkedEmail: '' });
+      }
       return true;
     } catch (_) {
+      lastVerifiedEmailRef.current = { email: '', status: 'idle' };
       setEmailCheck({ status: 'idle', message: '', checkedEmail: '' });
       return true;
     }
@@ -801,6 +825,7 @@ export default function LoginView() {
     setError(null);
     setSuccessMsg(null);
     setStep(1);
+    lastVerifiedEmailRef.current = { email: '', status: 'idle' };
     setEmailCheck({ status: 'idle', message: '', checkedEmail: '' });
     setCpStatus('idle');
     setColoniasSugeridas([]);
