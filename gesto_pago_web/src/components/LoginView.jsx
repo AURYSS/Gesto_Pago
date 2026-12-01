@@ -515,6 +515,46 @@ export default function LoginView() {
     };
   }, [formData.codigoPostal, tab]);
 
+  // Validación en tiempo real de correo duplicado mientras el usuario escribe
+  useEffect(() => {
+    if (tab !== 'register' || step !== 2) return;
+    const normalized = (formData.correo || '').trim().toLowerCase();
+    if (!normalized || !/^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/.test(normalized)) {
+      return;
+    }
+    if (emailCheck.checkedEmail === normalized && emailCheck.status !== 'idle') {
+      return;
+    }
+
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      setEmailCheck({ status: 'checking', message: '', checkedEmail: normalized });
+      try {
+        const res = await api.checkEmailExists(normalized);
+        if (cancelled) return;
+        if (res?.existe) {
+          setEmailCheck({
+            status: 'exists',
+            message: 'Ya existe una cuenta registrada con este correo electrónico.',
+            checkedEmail: normalized,
+          });
+          setTouched((prev) => ({ ...prev, correo: true }));
+        } else {
+          setEmailCheck({ status: 'available', message: '', checkedEmail: normalized });
+        }
+      } catch (_) {
+        if (!cancelled) {
+          setEmailCheck({ status: 'idle', message: '', checkedEmail: '' });
+        }
+      }
+    }, 350);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [formData.correo, tab, step, emailCheck.checkedEmail, emailCheck.status]);
+
   // --- VALIDACIONES DETALLADAS POR REGLA DE NEGOCIO ---
   const validateField = (field, val) => {
     const v = typeof val === 'string' ? val.trim() : val;
