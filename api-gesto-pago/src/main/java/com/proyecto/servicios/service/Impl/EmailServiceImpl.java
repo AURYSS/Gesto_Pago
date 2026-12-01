@@ -245,16 +245,23 @@ public class EmailServiceImpl implements EmailService {
             String legend) {
         String colorEstado = "APROBADA".equalsIgnoreCase(estado) ? "#10b981" : "#f59e0b";
         String saludo = StringUtils.hasText(nombreUsuario) ? "Hola, <strong>" + escaparHtml(nombreUsuario) + "</strong>" : "Estimado cliente";
-        String filaAutorizacion = "";
-        if (StringUtils.hasText(numeroAutorizacion)
+        boolean esFallida = "FALLIDA".equalsIgnoreCase(estado) || "RECHAZADA".equalsIgnoreCase(estado);
+        String authVisible = null;
+        if (esFallida) {
+            authVisible = "-1";
+        } else if (StringUtils.hasText(numeroAutorizacion)
                 && !"-1".equals(numeroAutorizacion.trim())
                 && !"0".equals(numeroAutorizacion.trim())) {
+            authVisible = numeroAutorizacion.trim();
+        }
+        String filaAutorizacion = "";
+        if (StringUtils.hasText(authVisible)) {
             filaAutorizacion = """
                         <tr>
                             <td class="label">Número de Autorización:</td>
                             <td style="font-family: monospace;"><strong>%s</strong></td>
                         </tr>
-                    """.formatted(escaparHtml(numeroAutorizacion.trim()));
+                    """.formatted(escaparHtml(authVisible));
         }
         String bloqueLeyenda = "";
         if (StringUtils.hasText(legend)) {
