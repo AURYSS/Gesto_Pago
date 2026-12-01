@@ -91,6 +91,33 @@ export const api = {
     return { status: res.status, ok: res.ok, data };
   },
 
+  async checkEmailExists(email) {
+    const normalized = (email || '').trim().toLowerCase();
+    if (!normalized) return { existe: false };
+
+    let checkedAny = false;
+
+    try {
+      const resAuth = await request(`/auth/existe-correo?email=${encodeURIComponent(normalized)}`);
+      if (resAuth.ok) {
+        const data = await resAuth.json();
+        checkedAny = true;
+        if (data?.existe) return { existe: true, checked: true };
+      }
+    } catch (_) {}
+
+    try {
+      const resMicro = await fetch(`/api/clientes/existe-correo?correo=${encodeURIComponent(normalized)}`);
+      if (resMicro.ok) {
+        const data = await resMicro.json();
+        checkedAny = true;
+        if (data?.existe) return { existe: true, checked: true };
+      }
+    } catch (_) {}
+
+    return { existe: false, checked: checkedAny };
+  },
+
   async registerPersonaFisica(data) {
     // 1. Intentar registrar en micro-usuarios (/api/clientes)
     let microData = null;
@@ -135,6 +162,16 @@ export const api = {
 
       if (resMicro.ok) {
         microData = await resMicro.json();
+      } else if ([400, 409, 422].includes(resMicro.status)) {
+        let microErr = {};
+        try {
+          microErr = await resMicro.json();
+        } catch (_) {}
+        return {
+          status: resMicro.status,
+          ok: false,
+          data: microErr,
+        };
       }
     } catch (_) {
       // Ignorar fallo si micro-usuarios no está levantado en puerto 8081
