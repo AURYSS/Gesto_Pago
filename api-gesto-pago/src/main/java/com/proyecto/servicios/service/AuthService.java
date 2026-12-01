@@ -27,6 +27,8 @@ public interface AuthService {
 
     TokenResponse register(RegisterRequest request);
 
+    boolean existeCorreo(String email);
+
     TokenResponse refresh(RefreshRequest request);
 
     void logout(String refreshToken);

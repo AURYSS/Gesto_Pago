@@ -115,12 +115,14 @@ public class EmailServiceImpl implements EmailService {
             String referencia,
             String monto,
             String folioUpc,
+            String numeroAutorizacion,
             String estado,
-            String fecha) {
+            String fecha,
+            String legend) {
         if (!StringUtils.hasText(destinatario)) return;
 
         String asunto = "Comprobante de Movimiento: " + servicio + " (" + estado + ") - Gesto Pago";
-        String html = construirHtmlMovimiento(nombreUsuario, servicio, referencia, monto, folioUpc, estado, fecha);
+        String html = construirHtmlMovimiento(nombreUsuario, servicio, referencia, monto, folioUpc, numeroAutorizacion, estado, fecha, legend);
 
         // 1. Intento por Resend API (HTTPS)
         if (StringUtils.hasText(resendApiKey)) {
@@ -237,10 +239,29 @@ public class EmailServiceImpl implements EmailService {
             String referencia,
             String monto,
             String folioUpc,
+            String numeroAutorizacion,
             String estado,
-            String fecha) {
+            String fecha,
+            String legend) {
         String colorEstado = "APROBADA".equalsIgnoreCase(estado) ? "#10b981" : "#f59e0b";
-        String saludo = StringUtils.hasText(nombreUsuario) ? "Hola, <strong>" + nombreUsuario + "</strong>" : "Estimado cliente";
+        String saludo = StringUtils.hasText(nombreUsuario) ? "Hola, <strong>" + escaparHtml(nombreUsuario) + "</strong>" : "Estimado cliente";
+        String authDisplay = (StringUtils.hasText(numeroAutorizacion) && !"-1".equals(numeroAutorizacion.trim()))
+                ? numeroAutorizacion.trim()
+                : "N/A";
+        String bloqueLeyenda = "";
+        if (StringUtils.hasText(legend)) {
+            String leyendaHtml = escaparHtml(legend.trim()).replace("\r\n", "<br>").replace("\n", "<br>");
+            bloqueLeyenda = """
+                    <div style="background: #0f1523; border: 1px dashed #334155; border-radius: 10px; padding: 14px 16px; margin-top: 18px;">
+                        <div style="font-size: 11px; color: #94a3b8; text-transform: uppercase; font-weight: 700; letter-spacing: 0.5px; margin-bottom: 6px;">
+                            Leyenda del Ticket
+                        </div>
+                        <div style="font-size: 12px; color: #e2e8f0; line-height: 1.5; font-family: monospace;">
+                            %s
+                        </div>
+                    </div>
+                    """.formatted(leyendaHtml);
+        }
         return """
             <!DOCTYPE html>
             <html lang="es">
@@ -285,6 +306,10 @@ public class EmailServiceImpl implements EmailService {
                             <td>%s</td>
                         </tr>
                         <tr>
+                            <td class="label">Número de Autorización:</td>
+                            <td style="font-family: monospace;"><strong>%s</strong></td>
+                        </tr>
+                        <tr>
                             <td class="label">Folio / UPC de Operación:</td>
                             <td style="font-family: monospace;">%s</td>
                         </tr>
@@ -293,6 +318,7 @@ public class EmailServiceImpl implements EmailService {
                             <td>%s</td>
                         </tr>
                     </table>
+                    %s
                     <p style="font-size: 12px; color: #94a3b8; margin-top: 20px; line-height: 1.4;">
                         Este comprobante digital es generado automáticamente por el ecosistema Gesto Pago.
                     </p>
@@ -302,7 +328,29 @@ public class EmailServiceImpl implements EmailService {
                 </div>
             </body>
             </html>
-            """.formatted(colorEstado, colorEstado, saludo, monto, estado, servicio, referencia, folioUpc, fecha);
+            """.formatted(
+                colorEstado,
+                colorEstado,
+                saludo,
+                escaparHtml(monto),
+                escaparHtml(estado),
+                escaparHtml(servicio),
+                escaparHtml(referencia),
+                escaparHtml(authDisplay),
+                escaparHtml(folioUpc),
+                escaparHtml(fecha),
+                bloqueLeyenda
+        );
+    }
+
+    private String escaparHtml(String texto) {
+        if (texto == null) return "";
+        return texto
+                .replace("&", "&amp;")
+                .replace("<", "&lt;")
+                .replace(">", "&gt;")
+                .replace("\"", "&quot;")
+                .replace("'", "&#39;");
     }
 
     private String construirHtml2Fa(String codigo2Fa, String dispositivo) {

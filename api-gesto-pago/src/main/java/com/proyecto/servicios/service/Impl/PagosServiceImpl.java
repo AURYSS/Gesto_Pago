@@ -201,7 +201,20 @@ public class PagosServiceImpl implements PagosService {
                 cambiarEstado(transaccion, EstadoTransaccion.EN_PROCESO, "API",
                         "El proveedor no respondio; el resultado se confirmara despues");
             }
-            notificarMovimientoPorCorreo(usuarioId, producto.getServicio(), request.getReferencia(), monto, transaccion.getUpc(), transaccion.getEstado());
+            String leyendaCorreo = resolverLeyendaTicket(producto, transaccion.getLegend());
+            String servicioCorreo = producto.getProducto() != null && !producto.getProducto().isBlank()
+                    ? producto.getServicio() + " - " + producto.getProducto()
+                    : producto.getServicio();
+            notificarMovimientoPorCorreo(
+                    usuarioId,
+                    servicioCorreo,
+                    request.getReferencia(),
+                    monto,
+                    transaccion.getUpc(),
+                    transaccion.getNumeroAutorizacion(),
+                    transaccion.getEstado(),
+                    leyendaCorreo
+            );
             return TransaccionDto.from(transaccion);
         } catch (ApiException e) {
             registrarFalloValidacionCrear(usuarioId, request, e);
@@ -326,9 +339,30 @@ public class PagosServiceImpl implements PagosService {
                 }
             }
 
-            notificarMovimientoPorCorreo(usuarioId, producto.getServicio(), referencia, monto, upcGenerado, estadoFinal);
-
             GestoPagoMensajeOperacion msg = respuesta == null ? null : respuesta.getMensaje();
+            String leyendaTx = primeroNoVacio(
+                    msg == null ? null : msg.getLegend(),
+                    transaccion == null ? null : transaccion.getLegend()
+            );
+            String leyendaCorreo = resolverLeyendaTicket(producto, leyendaTx);
+            String numAutorizacionCorreo = primeroNoVacio(
+                    respuesta == null ? null : respuesta.getNumAutorizacion(),
+                    transaccion == null ? null : transaccion.getNumeroAutorizacion()
+            );
+            String servicioCorreo = producto.getProducto() != null && !producto.getProducto().isBlank()
+                    ? producto.getServicio() + " - " + producto.getProducto()
+                    : producto.getServicio();
+            notificarMovimientoPorCorreo(
+                    usuarioId,
+                    servicioCorreo,
+                    referencia,
+                    monto,
+                    upcGenerado,
+                    numAutorizacionCorreo,
+                    estadoFinal,
+                    leyendaCorreo
+            );
+
             return PagarServicioResponseDto.builder()
                     .idTransaccion(transaccion == null ? null : transaccion.getId())
                     .idServicio(producto.getIdServicio())
@@ -893,7 +927,30 @@ public class PagosServiceImpl implements PagosService {
         return b;
     }
 
-    private void notificarMovimientoPorCorreo(Long usuarioId, String servicio, String referencia, BigDecimal monto, String upc, EstadoTransaccion estado) {
+    private String resolverLeyendaTicket(CatalogoProductoCache producto, String leyendaTransaccion) {
+        String leyendaProducto = producto != null ? producto.getLegend() : null;
+        if (leyendaProducto != null && !leyendaProducto.isBlank()) {
+            if (leyendaTransaccion != null && !leyendaTransaccion.isBlank()
+                    && !leyendaTransaccion.trim().equalsIgnoreCase(leyendaProducto.trim())) {
+                return leyendaProducto.trim() + "\n" + leyendaTransaccion.trim();
+            }
+            return leyendaProducto.trim();
+        }
+        if (leyendaTransaccion != null && !leyendaTransaccion.isBlank()) {
+            return leyendaTransaccion.trim();
+        }
+        return producto != null ? producto.getProducto() : null;
+    }
+
+    private void notificarMovimientoPorCorreo(
+            Long usuarioId,
+            String servicio,
+            String referencia,
+            BigDecimal monto,
+            String upc,
+            String numeroAutorizacion,
+            EstadoTransaccion estado,
+            String legend) {
         if (emailService == null || usuarioRepository == null || usuarioId == null) return;
         try {
             usuarioRepository.findById(usuarioId).ifPresent(u -> {
@@ -908,8 +965,10 @@ public class PagosServiceImpl implements PagosService {
                             referencia != null ? referencia : "N/A",
                             monto != null ? "$" + monto.toPlainString() + " MXN" : "$0.00 MXN",
                             upc != null ? upc : "N/A",
+                            numeroAutorizacion != null ? numeroAutorizacion : "N/A",
                             estado != null ? estado.name() : "PROCESADA",
-                            fechaStr
+                            fechaStr,
+                            legend
                     );
                 }
             });

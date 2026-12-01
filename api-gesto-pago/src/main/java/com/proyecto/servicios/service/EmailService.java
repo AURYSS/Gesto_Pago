@@ -17,7 +17,7 @@ public interface EmailService {
     /**
      * Envía una notificación por correo electrónico con los detalles del movimiento / transacción.
      */
-    void enviarNotificacionMovimiento(
+    default void enviarNotificacionMovimiento(
             String destinatario,
             String nombreUsuario,
             String servicio,
@@ -26,5 +26,40 @@ public interface EmailService {
             String folioUpc,
             String estado,
             String fecha
+    ) {
+        enviarNotificacionMovimiento(destinatario, nombreUsuario, servicio, referencia, monto, folioUpc, null, estado, fecha, null);
+    }
+
+    /**
+     * Envía una notificación por correo electrónico con los detalles del movimiento y la leyenda del ticket.
+     */
+    default void enviarNotificacionMovimiento(
+            String destinatario,
+            String nombreUsuario,
+            String servicio,
+            String referencia,
+            String monto,
+            String folioUpc,
+            String estado,
+            String fecha,
+            String legend
+    ) {
+        enviarNotificacionMovimiento(destinatario, nombreUsuario, servicio, referencia, monto, folioUpc, null, estado, fecha, legend);
+    }
+
+    /**
+     * Envía una notificación por correo electrónico con los detalles completos del movimiento (incluyendo número de autorización y leyenda del producto/ticket).
+     */
+    void enviarNotificacionMovimiento(
+            String destinatario,
+            String nombreUsuario,
+            String servicio,
+            String referencia,
+            String monto,
+            String folioUpc,
+            String numeroAutorizacion,
+            String estado,
+            String fecha,
+            String legend
     );
 }
