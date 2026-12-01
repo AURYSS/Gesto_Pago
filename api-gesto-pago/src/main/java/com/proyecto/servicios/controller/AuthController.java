@@ -19,6 +19,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.Map;
@@ -62,6 +63,12 @@ public class AuthController {
     @Operation(summary = "Registrar un nuevo usuario")
     public ResponseEntity<TokenResponse> register(@Valid @RequestBody RegisterRequest request) {
         return ResponseEntity.ok(authService.register(request));
+    }
+
+    @GetMapping("/existe-correo")
+    @Operation(summary = "Verificar si un correo electrónico ya se encuentra registrado")
+    public ResponseEntity<Map<String, Boolean>> existeCorreo(@RequestParam String email) {
+        return ResponseEntity.ok(Map.of("existe", authService.existeCorreo(email)));
     }
 
     @PostMapping("/refresh")

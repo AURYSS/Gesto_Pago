@@ -93,27 +93,37 @@ export const api = {
 
   async checkEmailExists(email) {
     const normalized = (email || '').trim().toLowerCase();
-    if (!normalized) return { existe: false };
+    if (!normalized) return { existe: false, checked: false };
+
+    const fetchWithTimeout = async (url) => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 3500);
+      try {
+        return await fetch(url, {
+          headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
+        });
+      } finally {
+        clearTimeout(timer);
+      }
+    };
+
+    const [authResult, microResult] = await Promise.allSettled([
+      fetchWithTimeout(`${API_BASE}/auth/existe-correo?email=${encodeURIComponent(normalized)}`),
+      fetchWithTimeout(`/api/clientes/existe-correo?correo=${encodeURIComponent(normalized)}`),
+    ]);
 
     let checkedAny = false;
 
-    try {
-      const resAuth = await request(`/auth/existe-correo?email=${encodeURIComponent(normalized)}`);
-      if (resAuth.ok) {
-        const data = await resAuth.json();
-        checkedAny = true;
-        if (data?.existe) return { existe: true, checked: true };
+    for (const resPromise of [authResult, microResult]) {
+      if (resPromise.status === 'fulfilled' && resPromise.value.ok) {
+        try {
+          const data = await resPromise.value.json();
+          checkedAny = true;
+          if (data?.existe) return { existe: true, checked: true };
+        } catch (_) {}
       }
-    } catch (_) {}
-
-    try {
-      const resMicro = await fetch(`/api/clientes/existe-correo?correo=${encodeURIComponent(normalized)}`);
-      if (resMicro.ok) {
-        const data = await resMicro.json();
-        checkedAny = true;
-        if (data?.existe) return { existe: true, checked: true };
-      }
-    } catch (_) {}
+    }
 
     return { existe: false, checked: checkedAny };
   },

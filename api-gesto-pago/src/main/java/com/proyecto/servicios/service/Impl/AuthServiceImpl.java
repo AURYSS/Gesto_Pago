@@ -78,7 +78,7 @@ public class AuthServiceImpl implements AuthService {
                     @Override
                     public void enviarCodigo2Fa(String d, String c, String disp) {}
                     @Override
-                    public void enviarNotificacionMovimiento(String d, String n, String s, String r, String m, String f, String e, String fe) {}
+                    public void enviarNotificacionMovimiento(String d, String n, String s, String r, String m, String f, String na, String e, String fe, String leg) {}
                 }, refreshTtlDays, true);
     }
 
@@ -220,6 +220,15 @@ public class AuthServiceImpl implements AuthService {
         log.info("Registro exitoso email={}", email);
         return TokenResponse.ok(access, refresh, jwtService.getAccessTtlSegundos(),
                 usuario.getNombre(), roles(usuario));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public boolean existeCorreo(String email) {
+        if (email == null || email.isBlank()) {
+            return false;
+        }
+        return usuarioRepository.existsByEmail(email.trim().toLowerCase());
     }
 
     @Override
