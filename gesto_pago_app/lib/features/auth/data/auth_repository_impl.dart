@@ -62,6 +62,11 @@ class AuthRepositoryImpl implements AuthRepository {
   }
 
   @override
+  Future<({bool existe, bool checked})> checkEmailExists(String email) {
+    return _remote.checkEmailExists(email);
+  }
+
+  @override
   Future<AuthSession?> restoreSession() async {
     final access = await _tokenStore.readAccessToken();
     final email = await _tokenStore.readEmail();

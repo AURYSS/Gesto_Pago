@@ -124,6 +124,55 @@ class AuthRemote {
     }
   }
 
+  Future<({bool existe, bool checked})> checkEmailExists(String email) async {
+    final normalized = email.trim().toLowerCase();
+    if (normalized.isEmpty) return (existe: false, checked: false);
+
+    final microDio = Dio(
+      BaseOptions(
+        baseUrl: AppConfig.microUsuariosBaseUrl,
+        connectTimeout: const Duration(seconds: 3),
+        receiveTimeout: const Duration(seconds: 3),
+        headers: {'Accept': 'application/json'},
+      ),
+    );
+
+    final results = await Future.wait([
+      _dio
+          .get<dynamic>(
+            '/auth/existe-correo',
+            queryParameters: {'email': normalized},
+            options: Options(
+              sendTimeout: const Duration(seconds: 4),
+              receiveTimeout: const Duration(seconds: 4),
+            ),
+          )
+          .then((r) {
+            if (r.statusCode != null && r.statusCode! >= 200 && r.statusCode! < 300 && r.data is Map) {
+              return (existe: r.data['existe'] == true, checked: true);
+            }
+            return (existe: false, checked: false);
+          })
+          .catchError((_) => (existe: false, checked: false)),
+      microDio
+          .get<dynamic>(
+            '/api/clientes/existe-correo',
+            queryParameters: {'correo': normalized},
+          )
+          .then((r) {
+            if (r.statusCode != null && r.statusCode! >= 200 && r.statusCode! < 300 && r.data is Map) {
+              return (existe: r.data['existe'] == true, checked: true);
+            }
+            return (existe: false, checked: false);
+          })
+          .catchError((_) => (existe: false, checked: false)),
+    ]);
+
+    final existe = results.any((r) => r.existe);
+    final checked = results.any((r) => r.checked);
+    return (existe: existe, checked: checked);
+  }
+
   Future<LoginResponse> registerPersonaFisica(PersonaFisicaRegistro datos) async {
     // 1. Intentar registrar en micro-usuarios (/api/clientes)
     try {
@@ -139,6 +188,20 @@ class AuthRemote {
         '/api/clientes',
         data: datos.toMicroUsuariosPayload(),
       );
+    } on DioException catch (e) {
+      final status = e.response?.statusCode;
+      if (e.type == DioExceptionType.badResponse && (status == 400 || status == 409 || status == 422)) {
+        final data = e.response?.data;
+        var msg = 'Error de validación en el registro.';
+        if (data is Map) {
+          final raw = data['mensaje'] ?? data['message'] ?? data['error'];
+          if (raw is String && raw.trim().isNotEmpty) {
+            msg = raw.trim();
+          }
+        }
+        throw ApiException(msg, statusCode: status);
+      }
+      // Ignorar fallo de red si micro-usuarios no está levantado en puerto 8081
     } catch (_) {
       // Ignorar fallo si micro-usuarios no está levantado en puerto 8081
     }

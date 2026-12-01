@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -6,10 +8,12 @@ import 'package:go_router/go_router.dart';
 
 import '../../../core/format/message_de_error.dart';
 import '../../../core/network/app_exception.dart';
+import '../../../core/utils/postal_code_helper.dart';
 import '../../../core/widgets/password_field.dart';
 import '../../../l10n/app_localizations.dart';
 import '../application/session_controller.dart';
 import '../domain/persona_fisica_registro.dart';
+import 'register_catalogs.dart';
 
 /// Pantalla de Onboarding y Registro de Persona Física en 3 pasos:
 /// Paso 1: Datos Personales
@@ -28,6 +32,7 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
   final _formKeyStep1 = GlobalKey<FormState>();
   final _formKeyStep2 = GlobalKey<FormState>();
   final _formKeyStep3 = GlobalKey<FormState>();
+  final _scrollController = ScrollController();
 
   // Paso 1: Datos Personales
   final _nombreController = TextEditingController();
@@ -38,11 +43,12 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
   final _curpController = TextEditingController();
   final _rfcController = TextEditingController();
   String _sexo = 'MASCULINO';
-  final _nacionalidadController = TextEditingController(text: 'Mexicana');
+  String _nacionalidad = 'Mexicana';
   String _estadoCivil = 'SOLTERO';
 
   // Paso 2: Contacto y Domicilio
   final _correoController = TextEditingController();
+  final _correoFocusNode = FocusNode();
   final _telefonoMovilController = TextEditingController();
   final _telefonoAlternativoController = TextEditingController();
   final _calleController = TextEditingController();
@@ -50,19 +56,30 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
   final _numeroInteriorController = TextEditingController();
   final _coloniaController = TextEditingController();
   final _municipioController = TextEditingController();
-  final _estadoController = TextEditingController(text: 'Guanajuato');
+  final _estadoController = TextEditingController();
   final _codigoPostalController = TextEditingController();
   final _paisController = TextEditingController(text: 'México');
 
   // Paso 3: Laboral y Acceso
-  final _ocupacionController = TextEditingController();
+  String? _ocupacion;
   final _empresaController = TextEditingController();
-  final _ingresoMensualController = TextEditingController();
+  double? _ingresoMensual;
   final _passwordController = TextEditingController();
   final _confirmacionController = TextEditingController();
 
   bool _cargando = false;
   String? _error;
+
+  bool _verificandoCorreo = false;
+  String? _correoDuplicadoError;
+  bool _correoDisponible = false;
+  String _ultimoCorreoVerificado = '';
+  int _correoCheckSeq = 0;
+  Timer? _correoDebounceTimer;
+
+  String _cpEstadoBusqueda = 'idle'; // 'idle' | 'loading' | 'found' | 'not_found'
+  List<String> _coloniasSugeridas = const [];
+  String _ultimoCpConsultado = '';
 
   // Regex oficiales y de negocio
   static final _soloLetrasRegex = RegExp(r'^[a-zA-ZáéíóúÁÉÍÓÚñÑ\s]+$');
@@ -76,15 +93,128 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
   void initState() {
     super.initState();
     _passwordController.addListener(_onPasswordChanged);
+    _correoFocusNode.addListener(_onCorreoFocusChange);
+    _codigoPostalController.addListener(_onCodigoPostalChanged);
   }
 
   void _onPasswordChanged() {
     setState(() {});
   }
 
+  void _onCorreoFocusChange() {
+    if (!_correoFocusNode.hasFocus && _step == 2) {
+      _verificarDisponibilidadCorreo();
+    }
+  }
+
+  Future<void> _onCodigoPostalChanged() async {
+    final cp = _codigoPostalController.text.trim();
+    if (!_cincoDigitosRegex.hasMatch(cp)) {
+      if (_cpEstadoBusqueda != 'idle' || _coloniasSugeridas.isNotEmpty) {
+        setState(() {
+          _cpEstadoBusqueda = 'idle';
+          _coloniasSugeridas = const [];
+          _ultimoCpConsultado = '';
+        });
+      }
+      return;
+    }
+
+    if (cp == _ultimoCpConsultado) return;
+    _ultimoCpConsultado = cp;
+
+    setState(() {
+      _cpEstadoBusqueda = 'loading';
+    });
+
+    final res = await PostalCodeHelper.lookup(cp);
+    if (!mounted || _codigoPostalController.text.trim() != cp) return;
+
+    if (res.estado.isNotEmpty || res.municipio.isNotEmpty) {
+      setState(() {
+        if (res.estado.isNotEmpty) _estadoController.text = res.estado;
+        if (res.municipio.isNotEmpty) _municipioController.text = res.municipio;
+        _coloniasSugeridas = res.colonias;
+        _cpEstadoBusqueda = res.found ? 'found' : 'not_found';
+      });
+    } else {
+      setState(() {
+        _coloniasSugeridas = const [];
+        _cpEstadoBusqueda = 'not_found';
+      });
+    }
+  }
+
+  Future<bool> _verificarDisponibilidadCorreo() async {
+    final correo = _correoController.text.trim().toLowerCase();
+    if (correo.isEmpty || !_emailRegex.hasMatch(correo)) {
+      return true;
+    }
+    if (correo == _ultimoCorreoVerificado && _ultimoCorreoVerificado.isNotEmpty && !_verificandoCorreo) {
+      return _correoDuplicadoError == null;
+    }
+
+    final seq = ++_correoCheckSeq;
+    setState(() {
+      _verificandoCorreo = true;
+      _correoDuplicadoError = null;
+      _correoDisponible = false;
+    });
+
+    try {
+      final res = await ref.read(sessionControllerProvider.notifier).checkEmailExists(correo);
+      if (!mounted || seq != _correoCheckSeq) {
+        if (mounted && seq == _correoCheckSeq) {
+          setState(() => _verificandoCorreo = false);
+        }
+        return true;
+      }
+      if (_correoController.text.trim().toLowerCase() != correo) {
+        setState(() {
+          _verificandoCorreo = false;
+        });
+        return true;
+      }
+
+      setState(() {
+        _verificandoCorreo = false;
+        if (res.existe) {
+          _ultimoCorreoVerificado = correo;
+          _correoDuplicadoError = 'Ya existe una cuenta registrada con este correo electrónico.';
+          _correoDisponible = false;
+        } else if (res.checked) {
+          _ultimoCorreoVerificado = correo;
+          _correoDuplicadoError = null;
+          _correoDisponible = true;
+        } else {
+          _ultimoCorreoVerificado = '';
+          _correoDuplicadoError = null;
+          _correoDisponible = false;
+        }
+      });
+      _formKeyStep2.currentState?.validate();
+      return !res.existe;
+    } catch (_) {
+      if (mounted && seq == _correoCheckSeq) {
+        setState(() {
+          _verificandoCorreo = false;
+          _ultimoCorreoVerificado = '';
+          _correoDuplicadoError = null;
+          _correoDisponible = false;
+        });
+      }
+      return true;
+    }
+  }
+
   @override
   void dispose() {
+    _correoDebounceTimer?.cancel();
     _passwordController.removeListener(_onPasswordChanged);
+    _correoFocusNode.removeListener(_onCorreoFocusChange);
+    _codigoPostalController.removeListener(_onCodigoPostalChanged);
+    _correoFocusNode.dispose();
+    _scrollController.dispose();
     _nombreController.dispose();
     _segundoNombreController.dispose();
     _apellidoPaternoController.dispose();
@@ -92,7 +222,6 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
     _fechaNacimientoController.dispose();
     _curpController.dispose();
     _rfcController.dispose();
-    _nacionalidadController.dispose();
 
     _correoController.dispose();
     _telefonoMovilController.dispose();
@@ -106,9 +235,7 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
     _codigoPostalController.dispose();
     _paisController.dispose();
 
-    _ocupacionController.dispose();
     _empresaController.dispose();
-    _ingresoMensualController.dispose();
     _passwordController.dispose();
     _confirmacionController.dispose();
     super.dispose();
@@ -172,7 +299,13 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
     return null;
   }
 
-  void _irASiguientePaso() {
+  void _scrollToTop() {
+    if (_scrollController.hasClients) {
+      _scrollController.jumpTo(0);
+    }
+  }
+
+  Future<void> _irASiguientePaso() async {
     FocusScope.of(context).unfocus();
     setState(() => _error = null);
 
@@ -182,12 +315,25 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
         return;
       }
       setState(() => _step = 2);
+      _scrollToTop();
     } else if (_step == 2) {
+      final formatoValido = _formKeyStep2.currentState!.validate();
+      if (!formatoValido && _correoDuplicadoError == null) {
+        setState(() => _error = 'Por favor completa y corrige los campos de Domicilio y Contacto');
+        return;
+      }
+      final disponible = await _verificarDisponibilidadCorreo();
+      if (!mounted) return;
+      if (!disponible) {
+        setState(() => _error = 'El correo electrónico ya está registrado. Por favor ingresa otro correo.');
+        return;
+      }
       if (!_formKeyStep2.currentState!.validate()) {
         setState(() => _error = 'Por favor completa y corrige los campos de Domicilio y Contacto');
         return;
       }
       setState(() => _step = 3);
+      _scrollToTop();
     }
   }
 
@@ -199,6 +345,7 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
         _step--;
       }
     });
+    _scrollToTop();
   }
 
   Future<void> _crearCuenta() async {
@@ -238,9 +385,9 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
       return;
     }
 
-    final ingreso = double.tryParse(_ingresoMensualController.text.replaceAll(',', '')) ?? 0.0;
+    final ingreso = _ingresoMensual ?? 0.0;
     if (ingreso <= 0) {
-      setState(() => _error = 'El ingreso mensual debe ser mayor a cero.');
+      setState(() => _error = 'Selecciona un rango de ingreso mensual.');
       return;
     }
 
@@ -255,7 +402,7 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
       curp: _curpController.text.trim().toUpperCase(),
       rfc: _rfcController.text.trim().toUpperCase(),
       sexo: _sexo,
-      nacionalidad: _nacionalidadController.text.trim(),
+      nacionalidad: _nacionalidad,
       estadoCivil: _estadoCivil,
       correo: _correoController.text.trim().toLowerCase(),
       telefonoMovil: _telefonoMovilController.text.trim(),
@@ -272,7 +419,7 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
       estado: _estadoController.text.trim(),
       codigoPostal: _codigoPostalController.text.trim(),
       pais: _paisController.text.trim(),
-      ocupacion: _ocupacionController.text.trim(),
+      ocupacion: (_ocupacion ?? '').trim(),
       empresa: _empresaController.text.trim(),
       ingresoMensual: ingreso,
       password: pass,
@@ -288,7 +435,17 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
       // El router redirige automáticamente a /home al autenticarse.
     } on AppException catch (e) {
       if (mounted) {
-        setState(() => _error = messageDeError(context, e));
+        final msg = messageDeError(context, e);
+        final esCorreoDuplicado = RegExp(r'correo|email', caseSensitive: false).hasMatch(msg) &&
+            RegExp(r'registrad|existe', caseSensitive: false).hasMatch(msg);
+        setState(() {
+          _error = msg;
+          if (esCorreoDuplicado) {
+            _correoDuplicadoError = 'Ya existe una cuenta registrada con este correo electrónico.';
+            _correoDisponible = false;
+            _ultimoCorreoVerificado = _correoController.text.trim().toLowerCase();
+          }
+        });
       }
     } catch (e, st) {
       if (kDebugMode) {
@@ -317,6 +474,7 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
       body: SafeArea(
         child: Center(
           child: SingleChildScrollView(
+            controller: _scrollController,
             padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 520),
@@ -593,20 +751,23 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
           const SizedBox(height: 12),
 
           // Nacionalidad
-          TextFormField(
-            controller: _nacionalidadController,
-            enabled: !_cargando,
-            textCapitalization: TextCapitalization.words,
-            textInputAction: TextInputAction.done,
+          DropdownButtonFormField<String>(
+            initialValue: _nacionalidad,
+            isExpanded: true,
             decoration: const InputDecoration(
               labelText: 'Nacionalidad *',
               prefixIcon: Icon(Icons.flag_outlined),
             ),
-            validator: (v) {
-              final val = v?.trim() ?? '';
-              if (val.isEmpty) return 'La nacionalidad es obligatoria';
-              return null;
-            },
+            items: kNacionalidadesCatalogo
+                .map(
+                  (item) => DropdownMenuItem<String>(
+                    value: item.value,
+                    child: Text(item.label, overflow: TextOverflow.ellipsis),
+                  ),
+                )
+                .toList(),
+            onChanged: _cargando ? null : (v) => setState(() => _nacionalidad = v ?? 'Mexicana'),
+            validator: (v) => (v == null || v.trim().isEmpty) ? 'La nacionalidad es obligatoria' : null,
           ),
         ],
       ),
@@ -638,6 +799,7 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
           // Correo Electrónico
           TextFormField(
             controller: _correoController,
+            focusNode: _correoFocusNode,
             enabled: !_cargando,
             keyboardType: TextInputType.emailAddress,
             textInputAction: TextInputAction.next,
@@ -645,6 +807,27 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
               labelText: 'Correo electrónico (Usuario y 2FA) *',
               prefixIcon: Icon(Icons.alternate_email),
             ),
+            onChanged: (value) {
+              _correoDebounceTimer?.cancel();
+              final normalized = value.trim().toLowerCase();
+              if (normalized != _ultimoCorreoVerificado &&
+                  (_correoDuplicadoError != null || _correoDisponible || _verificandoCorreo)) {
+                _correoCheckSeq++;
+                setState(() {
+                  _verificandoCorreo = false;
+                  _correoDuplicadoError = null;
+                  _correoDisponible = false;
+                  _ultimoCorreoVerificado = '';
+                });
+              }
+              if (normalized.isNotEmpty && _emailRegex.hasMatch(normalized)) {
+                _correoDebounceTimer = Timer(const Duration(milliseconds: 350), () {
+                  if (mounted && _step == 2) {
+                    _verificarDisponibilidadCorreo();
+                  }
+                });
+              }
+            },
             validator: (v) {
               final val = v?.trim() ?? '';
               if (val.isEmpty) return 'El correo electrónico es obligatorio';
@@ -652,9 +835,41 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
               if (!_emailRegex.hasMatch(val)) {
                 return 'Formato de correo inválido (ej. usuario@dominio.com)';
               }
+              if (_correoDuplicadoError != null) {
+                return _correoDuplicadoError;
+              }
               return null;
             },
           ),
+          if (_verificandoCorreo) ...[
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                const SizedBox(
+                  width: 14,
+                  height: 14,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  'Verificando disponibilidad del correo...',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ],
+            ),
+          ] else if (_correoDisponible) ...[
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                const Icon(Icons.check_circle_outline, size: 15, color: Colors.green),
+                const SizedBox(width: 6),
+                Text(
+                  'Correo disponible para registro.',
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(color: Colors.green),
+                ),
+              ],
+            ),
+          ],
           const SizedBox(height: 12),
 
           // Teléfonos
@@ -757,25 +972,10 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
           ),
           const SizedBox(height: 12),
 
-          // Colonia y Código Postal
+          // Código Postal y Colonia
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Expanded(
-                flex: 2,
-                child: TextFormField(
-                  controller: _coloniaController,
-                  enabled: !_cargando,
-                  textCapitalization: TextCapitalization.words,
-                  textInputAction: TextInputAction.next,
-                  decoration: const InputDecoration(
-                    labelText: 'Colonia *',
-                    prefixIcon: Icon(Icons.location_city_outlined),
-                  ),
-                  validator: (v) => (v?.trim().isEmpty ?? true) ? 'La colonia es obligatoria' : null,
-                ),
-              ),
-              const SizedBox(width: 10),
               Expanded(
                 flex: 1,
                 child: TextFormField(
@@ -800,8 +1000,72 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                   },
                 ),
               ),
+              const SizedBox(width: 10),
+              Expanded(
+                flex: 2,
+                child: TextFormField(
+                  controller: _coloniaController,
+                  enabled: !_cargando,
+                  textCapitalization: TextCapitalization.words,
+                  textInputAction: TextInputAction.next,
+                  decoration: InputDecoration(
+                    labelText: 'Colonia *',
+                    prefixIcon: const Icon(Icons.location_city_outlined),
+                    suffixIcon: _coloniasSugeridas.isEmpty
+                        ? null
+                        : PopupMenuButton<String>(
+                            icon: const Icon(Icons.arrow_drop_down),
+                            tooltip: 'Elegir colonia sugerida',
+                            onSelected: (col) => setState(() => _coloniaController.text = col),
+                            itemBuilder: (_) => _coloniasSugeridas
+                                .map((col) => PopupMenuItem<String>(value: col, child: Text(col)))
+                                .toList(),
+                          ),
+                  ),
+                  validator: (v) => (v?.trim().isEmpty ?? true) ? 'La colonia es obligatoria' : null,
+                ),
+              ),
             ],
           ),
+          if (_cpEstadoBusqueda == 'loading') ...[
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                const SizedBox(
+                  width: 13,
+                  height: 13,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  'Buscando estado y municipio...',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ],
+            ),
+          ] else if (_cpEstadoBusqueda == 'found') ...[
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                const Icon(Icons.check_circle_outline, size: 14, color: Colors.green),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    'Estado y municipio completados automáticamente',
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(color: Colors.green),
+                  ),
+                ),
+              ],
+            ),
+          ] else if (_cpEstadoBusqueda == 'not_found') ...[
+            const SizedBox(height: 6),
+            Text(
+              'Completa o verifica tu municipio y estado manualmente.',
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
+            ),
+          ],
           const SizedBox(height: 12),
 
           // Municipio, Estado y País
@@ -909,59 +1173,64 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
           ),
           const SizedBox(height: 16),
 
-          // Ocupación y Empresa
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                child: TextFormField(
-                  controller: _ocupacionController,
-                  enabled: !_cargando,
-                  textCapitalization: TextCapitalization.words,
-                  textInputAction: TextInputAction.next,
-                  decoration: const InputDecoration(
-                    labelText: 'Ocupación *',
-                    prefixIcon: Icon(Icons.work_outline),
+          // Ocupación (Catálogo)
+          DropdownButtonFormField<String>(
+            initialValue: _ocupacion,
+            isExpanded: true,
+            decoration: const InputDecoration(
+              labelText: 'Ocupación *',
+              prefixIcon: Icon(Icons.work_outline),
+            ),
+            hint: const Text('Selecciona tu ocupación'),
+            items: kOcupacionesCatalogo
+                .map(
+                  (ocup) => DropdownMenuItem<String>(
+                    value: ocup,
+                    child: Text(ocup, overflow: TextOverflow.ellipsis),
                   ),
-                  validator: (v) => (v?.trim().isEmpty ?? true) ? 'La ocupación es obligatoria' : null,
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: TextFormField(
-                  controller: _empresaController,
-                  enabled: !_cargando,
-                  textCapitalization: TextCapitalization.words,
-                  textInputAction: TextInputAction.next,
-                  decoration: const InputDecoration(
-                    labelText: 'Empresa / Empleador *',
-                    prefixIcon: Icon(Icons.business_outlined),
-                  ),
-                  validator: (v) => (v?.trim().isEmpty ?? true) ? 'La empresa es obligatoria' : null,
-                ),
-              ),
-            ],
+                )
+                .toList(),
+            onChanged: _cargando ? null : (v) => setState(() => _ocupacion = v),
+            validator: (v) => (v == null || v.trim().isEmpty) ? 'La ocupación es obligatoria' : null,
           ),
           const SizedBox(height: 12),
 
-          // Ingreso mensual
+          // Empresa / Lugar de actividad
           TextFormField(
-            controller: _ingresoMensualController,
+            controller: _empresaController,
             enabled: !_cargando,
-            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            textCapitalization: TextCapitalization.words,
             textInputAction: TextInputAction.next,
+            decoration: InputDecoration(
+              labelText: 'Empresa / Lugar de actividad *',
+              hintText: ['Ama de casa', 'Estudiante', 'Jubilado(a) / Pensionado(a)'].contains(_ocupacion)
+                  ? 'Hogar / No aplica'
+                  : 'Tech Solutions S.A.',
+              prefixIcon: const Icon(Icons.business_outlined),
+            ),
+            validator: (v) => (v?.trim().isEmpty ?? true) ? 'La empresa es obligatoria' : null,
+          ),
+          const SizedBox(height: 12),
+
+          // Ingreso mensual (Rango)
+          DropdownButtonFormField<double>(
+            initialValue: _ingresoMensual,
+            isExpanded: true,
             decoration: const InputDecoration(
-              labelText: 'Ingreso mensual (MXN) *',
-              hintText: '18000.00',
+              labelText: 'Ingreso mensual aproximado (MXN) *',
               prefixIcon: Icon(Icons.attach_money),
             ),
-            validator: (v) {
-              final val = v?.trim() ?? '';
-              if (val.isEmpty) return 'El ingreso mensual es obligatorio';
-              final n = double.tryParse(val.replaceAll(',', ''));
-              if (n == null || n <= 0) return 'El ingreso mensual debe ser mayor a cero';
-              return null;
-            },
+            hint: const Text('Selecciona un rango de ingreso mensual'),
+            items: kRangosIngresoMensual
+                .map(
+                  (rango) => DropdownMenuItem<double>(
+                    value: rango.value,
+                    child: Text(rango.label, overflow: TextOverflow.ellipsis),
+                  ),
+                )
+                .toList(),
+            onChanged: _cargando ? null : (v) => setState(() => _ingresoMensual = v),
+            validator: (v) => (v == null || v <= 0) ? 'Selecciona un rango de ingreso mensual' : null,
           ),
           const SizedBox(height: 16),
 
@@ -1085,9 +1354,15 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
           const SizedBox(width: 12),
           Expanded(
             child: FilledButton.icon(
-              onPressed: _cargando ? null : _irASiguientePaso,
-              icon: const Icon(Icons.arrow_forward, size: 18),
-              label: const Text('Siguiente'),
+              onPressed: (_cargando || _verificandoCorreo) ? null : _irASiguientePaso,
+              icon: _verificandoCorreo
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                    )
+                  : const Icon(Icons.arrow_forward, size: 18),
+              label: Text(_verificandoCorreo ? 'Verificando...' : 'Siguiente'),
             ),
           ),
         ],

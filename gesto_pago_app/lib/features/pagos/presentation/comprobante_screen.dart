@@ -159,10 +159,10 @@ class _ComprobanteScreenState extends ConsumerState<ComprobanteScreen> {
                   ),
                   _Fila(label: l.comprobanteFecha, child: Text(formatFecha(transaccion.fecha))),
                   _Fila(label: l.pagoConfirmReference, child: Text(transaccion.referencia)),
-                  if (transaccion.numeroAutorizacion.isNotEmpty)
+                  if (_autorizacionVisible(transaccion) != null)
                     _Fila(
                       label: l.pagoAuthorization,
-                      child: Text(transaccion.numeroAutorizacion),
+                      child: Text(_autorizacionVisible(transaccion)!),
                     ),
                   if (transaccion.idTx.isNotEmpty)
                     _Fila(label: l.pagoTransactionId, child: Text(transaccion.idTx)),
@@ -347,6 +347,20 @@ class _ComprobanteScreenState extends ConsumerState<ComprobanteScreen> {
         ),
       ),
     );
+  }
+
+  String? _autorizacionVisible(Transaccion tx) {
+    final candidatos = [
+      tx.numeroAutorizacion.trim(),
+      if (tx.esAprobada) tx.idTx.trim(),
+      if (tx.esAprobada) tx.id.toString(),
+    ];
+    for (final c in candidatos) {
+      if (c.isNotEmpty && c != '-1' && c != '0') {
+        return c;
+      }
+    }
+    return null;
   }
 
   String _etiquetaEstado(AppLocalizations l, EstadoTransaccion estado) {
